@@ -40,6 +40,11 @@
   ansible.builtin.import_tasks: disable_subscription_prompt.yml
   when: disable_no_subscription_prompt
 
+- name: Announce hostname over mDNS (avahi)
+  ansible.builtin.import_tasks: mdns.yml
+  when: enable_mdns | d(true) | bool
+  tags: mdns
+
 - name: Configure serial console
   ansible.builtin.import_tasks: serial_console.yml
   when: configure_serial_console | bool

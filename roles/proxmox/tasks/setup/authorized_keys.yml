@@ -1,0 +1,44 @@
+---
+# On PVE, /root/.ssh/authorized_keys is a symlink into the cluster fs
+# (/etc/pve/priv/authorized_keys, shared by all nodes). ansible's authorized_key
+# replaces symlinks, so root's keys are written to the cluster file once.
+- name: Authorize extra SSH keys for root (cluster-wide file)
+  ansible.posix.authorized_key:
+    user: root
+    path: /etc/pve/priv/authorized_keys
+    manage_dir: false
+    key: "{{ item }}"
+    state: present
+  loop: "{{ proxmox_authorized_keys }}"
+  loop_control:
+    label: "{{ item.split(' ')[2:] | join(' ') }}"
+  run_once: true
+  when: "'root' in proxmox_authorized_key_users"
+
+- name: Keys in root's local file missing from the cluster file
+  ansible.builtin.shell: |
+    set -o pipefail
+    [ -L /root/.ssh/authorized_keys ] && exit 0
+    comm -23 <(grep -oE 'AAAA[A-Za-z0-9+/=]+' /root/.ssh/authorized_keys | sort -u) \
+             <(grep -oE 'AAAA[A-Za-z0-9+/=]+' /etc/pve/priv/authorized_keys | sort -u)
+  args:
+    executable: /bin/bash
+  register: root_only_keys
+  changed_when: false
+  failed_when: root_only_keys.rc != 0 or root_only_keys.stdout | length > 0
+
+- name: Keep root's authorized_keys linked to the cluster file
+  ansible.builtin.file:
+    src: /etc/pve/priv/authorized_keys
+    dest: /root/.ssh/authorized_keys
+    state: link
+    force: true
+
+- name: Authorize extra SSH keys for other users
+  ansible.posix.authorized_key:
+    user: "{{ item.0 }}"
+    key: "{{ item.1 }}"
+    state: present
+  loop: "{{ proxmox_authorized_key_users | difference(['root']) | product(proxmox_authorized_keys) | list }}"
+  loop_control:
+    label: "{{ item.0 }}: {{ item.1.split(' ')[2:] | join(' ') }}"
